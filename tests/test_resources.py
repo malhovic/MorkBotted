@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from unittest.mock import patch
 from morkbotted.bot import apply_omen_action, build_bot
 from morkbotted.character import Character
 from morkbotted.creation import CharacterCreationError, create_character_from_values
+from morkbotted.numeric import SQLITE_INTEGER_MAX, SQLITE_INTEGER_MIN, parse_int
 from morkbotted.powers import apply_power_action
 from morkbotted.resources import adjust_character_resource, set_character_resource
 from morkbotted.storage import CharacterStore
@@ -47,6 +49,60 @@ class ResourceValidationTest(unittest.TestCase):
             apply_omen_action(character, "set", -1)
         with self.assertRaisesRegex(ValueError, "Powers cannot be below 0"):
             apply_power_action(character, "set", -1)
+
+    def test_legacy_invalid_resources_can_be_corrected_individually(self) -> None:
+        character = Character(
+            user_id=1,
+            discord_name="Legacy",
+            hp=-5,
+            max_hp=-2,
+            omens=-3,
+            powers=-4,
+            silver=-10,
+        )
+
+        set_character_resource(character, "powers", 2)
+        self.assertEqual((character.hp, character.max_hp, character.omens, character.silver), (-5, -2, -3, -10))
+        set_character_resource(character, "omens", 1)
+        set_character_resource(character, "silver", 0)
+        set_character_resource(character, "hp", 0)
+        set_character_resource(character, "max_hp", 1)
+        self.assertEqual((character.hp, character.max_hp, character.omens, character.powers, character.silver), (0, 1, 1, 2, 0))
+
+    def test_daily_power_roll_uses_shared_validation_without_touching_legacy_fields(self) -> None:
+        character = Character(
+            user_id=1,
+            discord_name="Legacy",
+            presence=0,
+            hp=-1,
+            max_hp=-1,
+            omens=-1,
+            powers=-1,
+            silver=-1,
+        )
+        apply_power_action(character, "roll")
+        self.assertGreaterEqual(character.powers, 0)
+        self.assertEqual((character.hp, character.max_hp, character.omens, character.silver), (-1, -1, -1, -1))
+
+    def test_strict_integer_parser_accepts_only_sqlite_safe_signed_integers(self) -> None:
+        for raw, expected in (("0", 0), ("+2", 2), ("-2", -2), (" 42 ", 42), (str(SQLITE_INTEGER_MIN), SQLITE_INTEGER_MIN), (str(SQLITE_INTEGER_MAX), SQLITE_INTEGER_MAX)):
+            with self.subTest(raw=raw):
+                self.assertEqual(parse_int(raw), expected)
+
+        for raw in ("", "+", "-", "1+2", "++2", "2+", "--2", "1.0", "1 2", "two"):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(ValueError, "signed whole number"):
+                    parse_int(raw)
+
+        for raw in (str(SQLITE_INTEGER_MIN - 1), str(SQLITE_INTEGER_MAX + 1)):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(ValueError, "SQLite storage"):
+                    parse_int(raw)
+
+        character = Character(user_id=1, discord_name="Bounds", hp=1, max_hp=1, silver=SQLITE_INTEGER_MAX)
+        with self.assertRaisesRegex(ValueError, "SQLite storage"):
+            adjust_character_resource(character, "silver", 1)
+        self.assertEqual(character.silver, SQLITE_INTEGER_MAX)
 
     def test_manual_creation_uses_the_same_resource_constraints(self) -> None:
         values = {
@@ -90,10 +146,10 @@ class _Response:
 
 
 class _Interaction:
-    def __init__(self) -> None:
+    def __init__(self, user_id: int = 9001) -> None:
         self.response = _Response()
         self.followup = type("Followup", (), {})()
-        self.user = type("User", (), {"id": 9001, "display_name": "Validator"})()
+        self.user = type("User", (), {"id": user_id, "display_name": "Validator"})()
         self.guild_id = 9010
 
 
@@ -141,6 +197,132 @@ class ResourceCommandIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 interaction = _Interaction()
                 await commands[command_name].callback(interaction, "hp", value)
                 self.assertIn("cannot exceed maximum HP", interaction.response.calls[0][0])
+
+            malformed_cases = (
+                ("set-field", "powers", "1+2"),
+                ("improve", "powers", "++2"),
+                ("set-stat", "agility", "2+"),
+                ("set-field", "silver", str(SQLITE_INTEGER_MAX + 1)),
+            )
+            for command_name, field_name, value in malformed_cases:
+                with self.subTest(command=command_name, value=value):
+                    before = CharacterStore(Path(directory) / "commands.db").get_active_character(9010, 9001)
+                    interaction = _Interaction()
+                    await commands[command_name].callback(interaction, field_name, value)
+                    message = interaction.response.calls[0][0]
+                    self.assertTrue("signed whole number" in message or "SQLite storage" in message)
+                    after = CharacterStore(Path(directory) / "commands.db").get_active_character(9010, 9001)
+                    self.assertEqual(
+                        (after.agility, after.powers, after.silver),
+                        (before.agility, before.powers, before.silver),
+                    )
+
+            set_silver = _Interaction()
+            await commands["set-field"].callback(set_silver, "silver", str(SQLITE_INTEGER_MAX))
+            overflow_silver = _Interaction()
+            await commands["improve"].callback(overflow_silver, "silver", "+1")
+            self.assertIn("SQLite storage", overflow_silver.response.calls[0][0])
+
+            set_agility = _Interaction()
+            await commands["set-stat"].callback(set_agility, "agility", str(SQLITE_INTEGER_MAX))
+            overflow_agility = _Interaction()
+            await commands["improve"].callback(overflow_agility, "agility", "+1")
+            self.assertIn("SQLite storage", overflow_agility.response.calls[0][0])
+            bounded = CharacterStore(Path(directory) / "commands.db").get_active_character(9010, 9001)
+            self.assertEqual((bounded.silver, bounded.agility), (SQLITE_INTEGER_MAX, SQLITE_INTEGER_MAX))
+
+            invalid_create = _Interaction(user_id=9999)
+            await commands["create"].callback(
+                invalid_create,
+                name="Malformed",
+                class_name="Classless",
+                agility="0",
+                presence="0",
+                strength="0",
+                toughness="0",
+                hp="1",
+                max_hp="1",
+                omens="0",
+                powers="1+2",
+                silver="0",
+                background="",
+                description="",
+                equipment="",
+                class_feature="",
+                notes="",
+            )
+            self.assertIn("whole number", invalid_create.response.calls[0][0])
+            self.assertIsNone(CharacterStore(Path(directory) / "commands.db").get(9999))
+
+            oversized_create = _Interaction(user_id=9998)
+            await commands["create"].callback(
+                oversized_create,
+                name="Oversized",
+                class_name="Classless",
+                agility="0",
+                presence="0",
+                strength="0",
+                toughness="0",
+                hp="1",
+                max_hp="1",
+                omens="0",
+                powers="0",
+                silver=str(SQLITE_INTEGER_MAX + 1),
+                background="",
+                description="",
+                equipment="",
+                class_feature="",
+                notes="",
+            )
+            self.assertIn("SQLite storage", oversized_create.response.calls[0][0])
+            self.assertIsNone(CharacterStore(Path(directory) / "commands.db").get(9998))
+
+            await bot.close()
+
+    async def test_set_field_repairs_one_legacy_resource_without_normalizing_others(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = Path(directory) / "legacy-commands.db"
+            with patch.dict(os.environ, {"DB_PATH": str(db_path)}):
+                bot = build_bot()
+            mork = next(command for command in bot.tree.get_commands() if command.name == "mork")
+            commands = {command.name: command for command in mork.commands}
+            create = _Interaction()
+            await commands["create"].callback(
+                create,
+                name="Legacy Scvm",
+                class_name="Classless",
+                agility="0",
+                presence="0",
+                strength="0",
+                toughness="0",
+                hp="1",
+                max_hp="1",
+                omens="0",
+                powers="0",
+                silver="0",
+                background="",
+                description="",
+                equipment="",
+                class_feature="",
+                notes="",
+            )
+
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute(
+                    "UPDATE characters SET hp = -5, max_hp = -2, omens = -3, powers = -4, silver = -10 WHERE user_id = ?",
+                    (9001,),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            interaction = _Interaction()
+            await commands["set-field"].callback(interaction, "powers", "2")
+            self.assertIn("powers updated", interaction.response.calls[0][0])
+            corrected = CharacterStore(db_path).get_active_character(9010, 9001)
+            self.assertEqual(corrected.powers, 2)
+            self.assertEqual((corrected.hp, corrected.max_hp, corrected.omens, corrected.silver), (-5, -2, -3, -10))
 
             await bot.close()
 

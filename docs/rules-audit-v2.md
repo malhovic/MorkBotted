@@ -17,13 +17,14 @@ This audit records how `scvmbirth` maps the supplied class texts into software. 
 | Forlorn Philosopher | d6 weapon/d2 armor, one Tablet of Ochre Obscurity, and one asset. Hegelian Owl becomes a tracked companion with its attack rules; HP is displayed as undefined because the source supplies none. |
 | Dire Hunter | Existing d10 weapon, bow, Arcane Quiver, mantle, and two arcane effects are preserved. Daily quiver capacity is rolled as d4. This class's primary source was not among the supplied references. |
 
-## Architect decisions still open
+## Intentional v2 interpretations and remaining limitations
 
-- Wretched Royalty says to begin with two d6 results. The generator currently selects two distinct relics. The text does not explicitly say whether duplicate results should be retained or rerolled.
+- Wretched Royalty receives two distinct relics. This is the intentional v2 interpretation of its two d6 starting results.
 - Poltroon, Barbarister, and Hamfund are companion rows when selected, but their source provides no HP or general combat stat blocks. They use the same “HP not defined by source” sentinel as the Hegelian Owl.
 - The Hegelian Owl source says it is “too quick to hit” and gives no HP. It is stored with zero HP as the sentinel for “HP not defined by source”; sheets render that phrase instead of `0/0`.
 - The Pale One's random Power changes at dawn or dusk, but the supplied class page does not specify which global Power table/version the bot should use. The bot records the requirement without choosing a Power.
 - The Dire Hunter behavior is preserved from the existing catalog, but its source text was unavailable for independent verification in this audit.
 - Generic SHIT results can still produce animals and scrolls. Only explicit class prohibitions and source-backed conditional changes are applied automatically.
+- Partial feature automation and manually managed daily limits are accepted v2 boundaries.
 
-These items should be resolved as explicit product/rules decisions before adding deeper tabletop automation.
+Any future expansion of these boundaries should be handled as an explicit product/rules decision rather than an implicit generator change.

@@ -36,6 +36,7 @@ from morkbotted.farewell import (
 from morkbotted.farewell_storage import FarewellCharacterStore
 from morkbotted.features import use_character_feature
 from morkbotted.omens import omen_status_text, roll_daily_omens
+from morkbotted.numeric import validate_sqlite_integer
 from morkbotted.powers import apply_power_action
 from morkbotted.resources import adjust_character_resource, set_character_resource
 from morkbotted.security import (
@@ -1510,7 +1511,7 @@ def build_bot() -> commands.Bot:
         try:
             amount = parse_int(delta)
             if normalized in ABILITY_NAMES:
-                new_value = character.get_ability(normalized) + amount
+                new_value = validate_sqlite_integer(character.get_ability(normalized) + amount)
                 character.set_ability(normalized, new_value)
             elif normalized in {"hp", "max_hp", "omens", "powers", "silver"}:
                 new_value = adjust_character_resource(character, normalized, amount)

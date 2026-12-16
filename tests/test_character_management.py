@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from morkbotted.character import Character
+from morkbotted.resources import set_character_resource
 from morkbotted.storage import CharacterStore
 
 
@@ -155,6 +156,35 @@ class CharacterManagementTest(unittest.TestCase):
 
         self.assertIn("powers", columns)
         self.assertIsNotNone(companion_table)
+
+    def test_startup_preserves_invalid_legacy_resources_while_allowing_targeted_correction(self) -> None:
+        store = CharacterStore(self.db_path)
+        legacy = store.upsert(
+            Character(
+                user_id=12,
+                discord_name="Legacy",
+                name="Unclamped",
+                hp=-5,
+                max_hp=-2,
+                omens=-3,
+                powers=-4,
+                silver=-10,
+            )
+        )
+        assert legacy.id is not None
+
+        reopened = CharacterStore(self.db_path)
+        preserved = reopened.get_character_by_id(legacy.id)
+        self.assertEqual(
+            (preserved.hp, preserved.max_hp, preserved.omens, preserved.powers, preserved.silver),
+            (-5, -2, -3, -4, -10),
+        )
+
+        set_character_resource(preserved, "powers", 1)
+        reopened.upsert(preserved)
+        corrected = CharacterStore(self.db_path).get_character_by_id(legacy.id)
+        self.assertEqual(corrected.powers, 1)
+        self.assertEqual((corrected.hp, corrected.max_hp, corrected.omens, corrected.silver), (-5, -2, -3, -10))
 
     def test_populated_pre_v2_database_migrates_without_data_loss_and_reopens_idempotently(self) -> None:
         self._remove_test_db()

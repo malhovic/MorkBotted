@@ -24,7 +24,7 @@ def apply_power_action(character: Character, action: str, amount: int | None = N
     if normalized in {"", "status", "show"}:
         return power_status_text(character)
     if normalized in {"roll", "daily", "newday", "new-day"}:
-        character.powers = roll_daily_powers(character)
+        set_character_resource(character, "powers", roll_daily_powers(character))
         return f"Daily Powers rolled: `{character.powers}`. {power_status_text(character)}"
     if normalized in {"set", "record"}:
         if amount is None:

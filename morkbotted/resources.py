@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Protocol
 
+from morkbotted.numeric import validate_sqlite_integer
+
 
 RESOURCE_FIELDS = ("hp", "max_hp", "omens", "powers", "silver")
 RESOURCE_MINIMUMS = {
@@ -34,6 +36,7 @@ def validate_resource_values(values: Mapping[str, int]) -> None:
         if field_name not in values:
             continue
         value = values[field_name]
+        validate_sqlite_integer(value)
         if value < minimum:
             label = RESOURCE_LABELS[field_name]
             raise ValueError(f"{label} cannot be below {minimum}.")
@@ -42,16 +45,26 @@ def validate_resource_values(values: Mapping[str, int]) -> None:
         raise ValueError("Current HP cannot exceed maximum HP.")
 
 
-def character_resource_values(character: ResourceCharacter) -> dict[str, int]:
-    return {field_name: getattr(character, field_name) for field_name in RESOURCE_FIELDS}
+def validate_resource_update(character: ResourceCharacter, field_name: str, value: int) -> None:
+    if field_name not in RESOURCE_MINIMUMS:
+        raise ValueError(f"Unknown resource field '{field_name}'.")
+    validate_sqlite_integer(value)
+    minimum = RESOURCE_MINIMUMS[field_name]
+    if value < minimum:
+        raise ValueError(f"{RESOURCE_LABELS[field_name]} cannot be below {minimum}.")
+
+    # Existing databases can contain historical values that predate validation.
+    # Validate only the edited field, and enforce the HP relationship only when
+    # its counterpart is already independently valid. This lets players repair
+    # legacy values one at a time without normalizing unrelated data.
+    if field_name == "hp" and character.max_hp >= RESOURCE_MINIMUMS["max_hp"] and value > character.max_hp:
+        raise ValueError("Current HP cannot exceed maximum HP.")
+    if field_name == "max_hp" and character.hp >= RESOURCE_MINIMUMS["hp"] and character.hp > value:
+        raise ValueError("Current HP cannot exceed maximum HP.")
 
 
 def set_character_resource(character: ResourceCharacter, field_name: str, value: int) -> int:
-    if field_name not in RESOURCE_MINIMUMS:
-        raise ValueError(f"Unknown resource field '{field_name}'.")
-    values = character_resource_values(character)
-    values[field_name] = value
-    validate_resource_values(values)
+    validate_resource_update(character, field_name, value)
     setattr(character, field_name, value)
     return value
 
