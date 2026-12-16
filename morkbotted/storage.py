@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-from morkbotted.character import Character, ClassFeature, ClassTemplate
+from morkbotted.character import Character, ClassFeature, ClassTemplate, Companion
 from morkbotted.class_data import CLASS_SEED_DATA
 from morkbotted.security import MAX_EQUIPMENT_ITEMS, MAX_NOTES, validate_text, validate_text_list
 
@@ -47,6 +47,7 @@ class CharacterStore:
         self._initialize_schema()
         self._migrate_single_character_schema()
         self._migrate_homebrew_class_schema()
+        self._migrate_character_resources()
         self._seed_classes()
         self._repair_character_foreign_keys()
         self._maybe_migrate_json()
@@ -132,6 +133,7 @@ class CharacterStore:
                     hp INTEGER NOT NULL DEFAULT 1,
                     max_hp INTEGER NOT NULL DEFAULT 1,
                     omens INTEGER NOT NULL DEFAULT 0,
+                    powers INTEGER NOT NULL DEFAULT 0,
                     silver INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -150,6 +152,19 @@ class CharacterStore:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     character_id INTEGER NOT NULL,
                     note_text TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS character_companions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    character_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    hp INTEGER NOT NULL,
+                    max_hp INTEGER NOT NULL,
+                    attack TEXT NOT NULL,
+                    notes TEXT NOT NULL DEFAULT '',
                     position INTEGER NOT NULL,
                     FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
                 );
@@ -191,6 +206,30 @@ class CharacterStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                """
+            )
+
+    def _migrate_character_resources(self) -> None:
+        with self._connect() as connection:
+            columns = self._table_columns(connection, "characters")
+            if "powers" not in columns:
+                connection.execute(
+                    "ALTER TABLE characters ADD COLUMN powers INTEGER NOT NULL DEFAULT 0"
+                )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS character_companions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    character_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    hp INTEGER NOT NULL,
+                    max_hp INTEGER NOT NULL,
+                    attack TEXT NOT NULL,
+                    notes TEXT NOT NULL DEFAULT '',
+                    position INTEGER NOT NULL,
+                    FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+                )
                 """
             )
 
@@ -436,7 +475,13 @@ class CharacterStore:
             )
 
     def _repair_character_foreign_keys(self) -> None:
-        dependent_tables = ("character_equipment", "character_notes", "character_class_features", "active_characters")
+        dependent_tables = (
+            "character_equipment",
+            "character_notes",
+            "character_companions",
+            "character_class_features",
+            "active_characters",
+        )
 
         with self._connect() as connection:
             repair_needed = any(
@@ -475,6 +520,26 @@ class CharacterStore:
                     SELECT id, character_id, note_text, position
                     FROM character_notes_old;
                     DROP TABLE character_notes_old;
+
+                    ALTER TABLE character_companions RENAME TO character_companions_old;
+                    CREATE TABLE character_companions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        character_id INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        hp INTEGER NOT NULL,
+                        max_hp INTEGER NOT NULL,
+                        attack TEXT NOT NULL,
+                        notes TEXT NOT NULL DEFAULT '',
+                        position INTEGER NOT NULL,
+                        FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+                    );
+                    INSERT INTO character_companions (
+                        id, character_id, name, kind, hp, max_hp, attack, notes, position
+                    )
+                    SELECT id, character_id, name, kind, hp, max_hp, attack, notes, position
+                    FROM character_companions_old;
+                    DROP TABLE character_companions_old;
 
                     ALTER TABLE character_class_features RENAME TO character_class_features_old;
                     CREATE TABLE character_class_features (
@@ -764,6 +829,7 @@ class CharacterStore:
         row: sqlite3.Row,
         equipment_rows: list[sqlite3.Row],
         note_rows: list[sqlite3.Row],
+        companion_rows: list[sqlite3.Row],
         selected_feature_rows: list[sqlite3.Row],
         guild_id: int | None = None,
     ) -> Character:
@@ -788,8 +854,20 @@ class CharacterStore:
             hp=row["hp"],
             max_hp=row["max_hp"],
             omens=row["omens"],
+            powers=row["powers"],
             silver=row["silver"],
             equipment=[item_row["item_text"] for item_row in equipment_rows],
+            companions=[
+                Companion(
+                    name=companion_row["name"],
+                    kind=companion_row["kind"],
+                    hp=companion_row["hp"],
+                    max_hp=companion_row["max_hp"],
+                    attack=companion_row["attack"],
+                    notes=companion_row["notes"],
+                )
+                for companion_row in companion_rows
+            ],
             notes=[note_row["note_text"] for note_row in note_rows],
             selected_class_feature_ids=[feature_row["class_feature_id"] for feature_row in selected_feature_rows],
             class_template=class_template,
@@ -807,11 +885,15 @@ class CharacterStore:
                 "SELECT * FROM character_notes WHERE character_id = ? ORDER BY position, id",
                 (row["id"],),
             ).fetchall()
+            companion_rows = connection.execute(
+                "SELECT * FROM character_companions WHERE character_id = ? ORDER BY position, id",
+                (row["id"],),
+            ).fetchall()
             selected_feature_rows = connection.execute(
                 "SELECT * FROM character_class_features WHERE character_id = ? ORDER BY position, id",
                 (row["id"],),
             ).fetchall()
-        return self._build_character(row, equipment_rows, note_rows, selected_feature_rows, guild_id)
+        return self._build_character(row, equipment_rows, note_rows, companion_rows, selected_feature_rows, guild_id)
 
     def get_character_by_id(self, character_id: int) -> Character | None:
         with self._connect() as connection:
@@ -917,9 +999,9 @@ class CharacterStore:
                     """
                     INSERT INTO characters (
                         user_id, discord_name, name, class_id, class_name, status, background, description,
-                        agility, presence, strength, toughness, hp, max_hp, omens, silver
+                        agility, presence, strength, toughness, hp, max_hp, omens, powers, silver
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         character.user_id,
@@ -937,6 +1019,7 @@ class CharacterStore:
                         character.hp,
                         character.max_hp,
                         character.omens,
+                        character.powers,
                         character.silver,
                     ),
                 )
@@ -947,7 +1030,7 @@ class CharacterStore:
                     """
                     UPDATE characters
                     SET discord_name = ?, name = ?, class_id = ?, class_name = ?, status = ?, background = ?, description = ?,
-                        agility = ?, presence = ?, strength = ?, toughness = ?, hp = ?, max_hp = ?, omens = ?, silver = ?,
+                        agility = ?, presence = ?, strength = ?, toughness = ?, hp = ?, max_hp = ?, omens = ?, powers = ?, silver = ?,
                         updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """,
@@ -966,12 +1049,14 @@ class CharacterStore:
                         character.hp,
                         character.max_hp,
                         character.omens,
+                        character.powers,
                         character.silver,
                         character_id,
                     ),
                 )
                 connection.execute("DELETE FROM character_equipment WHERE character_id = ?", (character_id,))
                 connection.execute("DELETE FROM character_notes WHERE character_id = ?", (character_id,))
+                connection.execute("DELETE FROM character_companions WHERE character_id = ?", (character_id,))
                 connection.execute("DELETE FROM character_class_features WHERE character_id = ?", (character_id,))
 
             for position, item in enumerate(character.equipment, start=1):
@@ -983,6 +1068,25 @@ class CharacterStore:
                 connection.execute(
                     "INSERT INTO character_notes (character_id, note_text, position) VALUES (?, ?, ?)",
                     (character_id, note, position),
+                )
+            for position, companion in enumerate(character.companions, start=1):
+                connection.execute(
+                    """
+                    INSERT INTO character_companions (
+                        character_id, name, kind, hp, max_hp, attack, notes, position
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        character_id,
+                        companion.name,
+                        companion.kind,
+                        companion.hp,
+                        companion.max_hp,
+                        companion.attack,
+                        companion.notes,
+                        position,
+                    ),
                 )
             for position, feature_id in enumerate(character.selected_class_feature_ids, start=1):
                 connection.execute(
@@ -1491,6 +1595,7 @@ class CharacterStore:
             connection.execute("DELETE FROM active_characters WHERE character_id = ?", (character_id,))
             connection.execute("DELETE FROM character_class_features WHERE character_id = ?", (character_id,))
             connection.execute("DELETE FROM character_equipment WHERE character_id = ?", (character_id,))
+            connection.execute("DELETE FROM character_companions WHERE character_id = ?", (character_id,))
             connection.execute("DELETE FROM character_notes WHERE character_id = ?", (character_id,))
             cursor = connection.execute("DELETE FROM characters WHERE id = ?", (character_id,))
         return cursor.rowcount > 0

@@ -67,7 +67,7 @@ CLASS_SEED_DATA = [
         "notes": "This class is built around utility, prophecy, and temporary summoned resources.",
         "features": [
             {"category": "special_feature", "roll_label": "1", "name": "Master of Fate", "description": "You know the right way with a Presence DR8 test."},
-            {"category": "special_feature", "roll_label": "2", "name": "Book of Boiling Blood", "description": "Once per day force an enemy to resist or summon d2 Berserker-slayers; they may fight for you or turn on you."},
+            {"category": "special_feature", "roll_label": "2", "name": "Book of Boiling Blood", "description": "Once per day, open the book and force an enemy to test DR12. On failure, summon d2 Berserker-Slayers. Roll d6: on 1-4 they fight alongside you for the battle; on 5-6 they turn on you and try to destroy the book. After the battle they return to their imprisonment."},
             {"category": "special_feature", "roll_label": "3", "name": "Speaker of Truths", "description": "Twice per day lower the DR of a creature's next test by 4."},
             {"category": "special_feature", "roll_label": "4", "name": "Initiate of the Invisible College", "description": "Once per day summon d2 one-use scrolls that last until sunrise."},
             {"category": "special_feature", "roll_label": "5", "name": "Bard of the Undying", "description": "Music from your harp grants +d4 on reaction rolls."},
