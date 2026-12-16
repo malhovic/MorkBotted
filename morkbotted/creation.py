@@ -117,6 +117,7 @@ def create_character_from_values(
     silver: str | None,
     equipment: str | None,
     notes: str | None,
+    powers: str | None = None,
     class_feature: str | None = None,
     guild_id: int | None = None,
 ) -> Character:
@@ -156,6 +157,7 @@ def create_character_from_values(
         ("hp", hp),
         ("max_hp", max_hp),
         ("omens", omens),
+        ("powers", powers if powers is not None else "0"),
         ("silver", silver),
     ):
         try:
@@ -181,6 +183,7 @@ def create_character_from_values(
         hp=parsed_numbers["hp"],
         max_hp=parsed_numbers["max_hp"],
         omens=parsed_numbers["omens"],
+        powers=parsed_numbers["powers"],
         silver=parsed_numbers["silver"],
         equipment=clean_equipment,
         notes=clean_notes,

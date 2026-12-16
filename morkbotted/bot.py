@@ -19,7 +19,7 @@ from morkbotted.creation import (
     create_character_from_values,
     parse_int,
 )
-from morkbotted.generator import generate_random_character
+from morkbotted.generator import generate_random_character, supports_random_generation
 from morkbotted.farewell import CLASSES as FAREWELL_CLASSES
 from morkbotted.farewell import FAREWELL_EDITABLE_FIELDS
 from morkbotted.farewell import STAT_NAMES as FAREWELL_STAT_NAMES
@@ -34,7 +34,9 @@ from morkbotted.farewell import (
     update_farewell_field,
 )
 from morkbotted.farewell_storage import FarewellCharacterStore
+from morkbotted.features import use_character_feature
 from morkbotted.omens import omen_status_text, roll_daily_omens
+from morkbotted.powers import apply_power_action
 from morkbotted.security import (
     MAX_EQUIPMENT_ITEMS,
     MAX_NOTES,
@@ -255,7 +257,7 @@ def format_gm_character_list(characters: list[Character]) -> str:
         lines.append(
             f"- #{character.id} **{escape_discord_text(character.name)}** ({escape_discord_text(character.class_name)}) "
             f"played by {escape_discord_text(character.discord_name)}: HP `{character.hp}/{character.max_hp}`, "
-            f"Omens `{character.omens}`, Silver `{character.silver}`"
+            f"Omens `{character.omens}`, Powers `{character.powers}`, Silver `{character.silver}`"
         )
     return "\n".join(lines)
 
@@ -395,7 +397,7 @@ def build_bot() -> commands.Bot:
     ) -> list[app_commands.Choice[str]]:
         del interaction
         current_lower = current.lower().strip()
-        fields = list(ABILITY_NAMES) + ["hp", "max_hp", "omens", "silver"]
+        fields = list(ABILITY_NAMES) + ["hp", "max_hp", "omens", "powers", "silver"]
         return [
             app_commands.Choice(name=field_name, value=field_name)
             for field_name in fields
@@ -458,6 +460,23 @@ def build_bot() -> commands.Bot:
             if current_lower and current_lower not in searchable:
                 continue
             choices.append(app_commands.Choice(name=name[:100], value=value[:100]))
+        return choices[:25]
+
+    async def selected_feature_autocomplete(
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        character = get_active_character_for_context(store, interaction.user, interaction.guild_id)
+        if character is None:
+            return []
+        current_lower = current.casefold().strip()
+        choices = []
+        for feature in character.selected_class_features():
+            label = f"[{feature.roll_label}] {feature.name}" if feature.roll_label else feature.name
+            searchable = f"{label} {feature.description}".casefold()
+            if current_lower and current_lower not in searchable:
+                continue
+            choices.append(app_commands.Choice(name=label[:100], value=feature.name[:100]))
         return choices[:25]
 
     async def homebrew_class_autocomplete(
@@ -588,7 +607,8 @@ def build_bot() -> commands.Bot:
             "`/mork sheet`, `/mork roster`, `/mork switch`, `/mork archive`, and `/mork delete` manage that roster",
             "`/mork class-info` explains a stored class; `/mork classes` lists them",
             "`/mork roll` rolls dice or tests an active character's ability",
-            "`/mork omens` and `/mork getting-better` handle survival and advancement",
+            "`/mork omens`, `/mork powers`, and `/mork getting-better` handle daily resources and advancement",
+            "`/mork feature-use` resolves supported selected class-feature rolls",
             "`/mork gm` contains server party, NPC, loot, and homebrew tools",
             "",
             "**Farewell to Arms REDUX — `/arms`**",
@@ -1144,9 +1164,16 @@ def build_bot() -> commands.Bot:
         )
 
     @mork_group.command(name="scvmbirth", description="Generate a ready-to-play random character.")
-    @app_commands.describe(class_name="Optional class to force instead of rolling from the catalog")
+    @app_commands.describe(
+        class_name="Optional class to force instead of rolling from the catalog",
+        name="Optional character name; leave blank to generate one",
+    )
     @app_commands.autocomplete(class_name=class_name_autocomplete)
-    async def slash_scvmbirth(interaction: discord.Interaction, class_name: str | None = None) -> None:
+    async def slash_scvmbirth(
+        interaction: discord.Interaction,
+        class_name: str | None = None,
+        name: str | None = None,
+    ) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         if class_name:
             class_template = store.find_class(class_name, interaction.guild_id)
@@ -1156,8 +1183,19 @@ def build_bot() -> commands.Bot:
                     ephemeral=True,
                 )
                 return
+            if not supports_random_generation(class_template):
+                await interaction.followup.send(
+                    f"**{escape_discord_text(class_template.name)}** does not have structured scvmbirth rules yet. "
+                    "Use `/mork create` to build a character from that template.",
+                    ephemeral=True,
+                )
+                return
         else:
-            classes = store.list_classes(interaction.guild_id)
+            classes = [
+                class_template
+                for class_template in store.list_classes(interaction.guild_id)
+                if supports_random_generation(class_template)
+            ]
             if not classes:
                 await interaction.followup.send(
                     "No stored classes are available yet, so I can't generate a character.",
@@ -1166,12 +1204,18 @@ def build_bot() -> commands.Bot:
                 return
             class_template = random.choice(classes)
 
-        character = generate_random_character(
-            class_template=class_template,
-            user_id=interaction.user.id,
-            discord_name=interaction.user.display_name,
-        )
-        character = store.upsert(character, interaction.guild_id)
+        try:
+            clean_name = validate_text(name, "name") if name else ""
+            character = generate_random_character(
+                class_template=class_template,
+                user_id=interaction.user.id,
+                discord_name=interaction.user.display_name,
+                name=clean_name,
+            )
+            character = store.upsert(character, interaction.guild_id)
+        except ValueError as error:
+            await interaction.followup.send(str(error), ephemeral=True)
+            return
         if interaction.guild_id is not None and character.id is not None:
             store.set_active_character(interaction.guild_id, interaction.user.id, character.id)
         await send_interaction_text(
@@ -1241,6 +1285,7 @@ def build_bot() -> commands.Bot:
         hp="Current HP",
         max_hp="Maximum HP",
         omens="Current Omens",
+        powers="Current daily Power uses",
         silver="Current silver",
         background="Short background",
         description="Short character description",
@@ -1257,6 +1302,7 @@ def build_bot() -> commands.Bot:
         hp=hp_autocomplete,
         max_hp=hp_autocomplete,
         omens=omens_autocomplete,
+        powers=omens_autocomplete,
         silver=silver_autocomplete,
         class_feature=class_feature_autocomplete,
     )
@@ -1277,6 +1323,7 @@ def build_bot() -> commands.Bot:
         equipment: str = "",
         class_feature: str = "",
         notes: str = "",
+        powers: str = "0",
     ) -> None:
         try:
             character = create_character_from_values(
@@ -1294,6 +1341,7 @@ def build_bot() -> commands.Bot:
                 hp=hp,
                 max_hp=max_hp,
                 omens=omens,
+                powers=powers,
                 silver=silver,
                 equipment=equipment,
                 notes=notes,
@@ -1355,6 +1403,52 @@ def build_bot() -> commands.Bot:
             store.upsert(character)
         await interaction.response.send_message(message, ephemeral=True)
 
+    @mork_group.command(name="powers", description="Show, roll, or record daily Power uses.")
+    @app_commands.describe(
+        action="Show current uses, roll Presence + d4 for the day, or record a manual count",
+        amount="Required when action is set",
+    )
+    @app_commands.choices(
+        action=[
+            app_commands.Choice(name="Status", value="status"),
+            app_commands.Choice(name="Roll daily Powers", value="roll"),
+            app_commands.Choice(name="Set current Powers", value="set"),
+        ]
+    )
+    async def slash_powers(
+        interaction: discord.Interaction,
+        action: str = "status",
+        amount: int | None = None,
+    ) -> None:
+        character = get_active_character_for_context(store, interaction.user, interaction.guild_id)
+        if character is None:
+            await interaction.response.send_message("No active character found here. Use `/mork create` or `/mork switch`.", ephemeral=True)
+            return
+        try:
+            message = apply_power_action(character, action, amount)
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        if action.casefold().strip() in {"roll", "daily", "newday", "new-day", "set", "record"}:
+            character.discord_name = interaction.user.display_name
+            store.upsert(character)
+        await interaction.response.send_message(message, ephemeral=True)
+
+    @mork_group.command(name="feature-use", description="Show or roll an active character's selected class feature.")
+    @app_commands.describe(feature="Selected class feature to use")
+    @app_commands.autocomplete(feature=selected_feature_autocomplete)
+    async def slash_feature_use(interaction: discord.Interaction, feature: str) -> None:
+        character = get_active_character_for_context(store, interaction.user, interaction.guild_id)
+        if character is None:
+            await interaction.response.send_message("No active character found here. Use `/mork create` or `/mork switch`.", ephemeral=True)
+            return
+        try:
+            message = use_character_feature(character, feature)
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        await interaction.response.send_message(message, ephemeral=True)
+
     @mork_group.command(name="set-field", description="Update one saved character field.")
     @app_commands.describe(field_name="Field such as hp, background, or class_name", value="New value")
     @app_commands.autocomplete(field_name=editable_field_autocomplete)
@@ -1374,7 +1468,7 @@ def build_bot() -> commands.Bot:
 
         try:
             character.discord_name = interaction.user.display_name
-            if normalized in {"hp", "max_hp", "omens", "silver"}:
+            if normalized in {"hp", "max_hp", "omens", "powers", "silver"}:
                 setattr(character, normalized, parse_int(value))
             elif normalized == "class_name":
                 apply_class_selection(store, character, validate_text(value, "class_name"), interaction.guild_id)
@@ -1404,11 +1498,11 @@ def build_bot() -> commands.Bot:
             if normalized in ABILITY_NAMES:
                 new_value = character.get_ability(normalized) + amount
                 character.set_ability(normalized, new_value)
-            elif normalized in {"hp", "max_hp", "omens", "silver"}:
+            elif normalized in {"hp", "max_hp", "omens", "powers", "silver"}:
                 new_value = getattr(character, normalized) + amount
                 setattr(character, normalized, new_value)
             else:
-                allowed = ", ".join(list(ABILITY_NAMES) + ["hp", "max_hp", "omens", "silver"])
+                allowed = ", ".join(list(ABILITY_NAMES) + ["hp", "max_hp", "omens", "powers", "silver"])
                 await interaction.response.send_message(
                     f"Unknown improvement field '{field_name}'. Use one of: {allowed}.",
                     ephemeral=True,

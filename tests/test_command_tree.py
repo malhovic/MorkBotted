@@ -42,6 +42,8 @@ class CommandTreeTest(unittest.TestCase):
                 "create",
                 "set-stat",
                 "omens",
+                "powers",
+                "feature-use",
                 "set-field",
                 "improve",
                 "add-item",

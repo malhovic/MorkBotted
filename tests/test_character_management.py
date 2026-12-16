@@ -101,6 +101,61 @@ class CharacterManagementTest(unittest.TestCase):
         self.assertTrue(repaired_store.delete_character(character.id, user_id=10))
         self.assertIsNone(repaired_store.get_character_by_id(character.id))
 
+    def test_startup_adds_powers_and_companions_to_existing_database(self) -> None:
+        self._remove_test_db()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.db_path)
+        try:
+            connection.executescript(
+                """
+                CREATE TABLE characters (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    discord_name TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    class_id INTEGER,
+                    class_name TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    background TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    agility INTEGER NOT NULL DEFAULT 0,
+                    presence INTEGER NOT NULL DEFAULT 0,
+                    strength INTEGER NOT NULL DEFAULT 0,
+                    toughness INTEGER NOT NULL DEFAULT 0,
+                    hp INTEGER NOT NULL DEFAULT 1,
+                    max_hp INTEGER NOT NULL DEFAULT 1,
+                    omens INTEGER NOT NULL DEFAULT 0,
+                    silver INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO characters (user_id, discord_name, name, class_name)
+                VALUES (10, 'Tester', 'Legacy Scvm', 'Classless');
+                """
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        store = CharacterStore(self.db_path)
+        migrated = store.get_character_by_id(1)
+
+        self.assertIsNotNone(migrated)
+        self.assertEqual(migrated.powers, 0)
+        self.assertEqual(migrated.companions, [])
+
+        connection = sqlite3.connect(self.db_path)
+        try:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(characters)")}
+            companion_table = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'character_companions'"
+            ).fetchone()
+        finally:
+            connection.close()
+
+        self.assertIn("powers", columns)
+        self.assertIsNotNone(companion_table)
+
 
 if __name__ == "__main__":
     unittest.main()

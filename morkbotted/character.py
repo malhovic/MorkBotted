@@ -28,6 +28,7 @@ EDITABLE_FIELDS = {
     "hp",
     "max_hp",
     "omens",
+    "powers",
     "silver",
 }
 
@@ -62,6 +63,16 @@ class ClassTemplate:
 
 
 @dataclass
+class Companion:
+    name: str
+    kind: str
+    hp: int
+    max_hp: int
+    attack: str
+    notes: str = ""
+
+
+@dataclass
 class Character:
     user_id: int
     discord_name: str
@@ -79,8 +90,10 @@ class Character:
     hp: int = 1
     max_hp: int = 1
     omens: int = 0
+    powers: int = 0
     silver: int = 0
     equipment: list[str] = field(default_factory=list)
+    companions: list[Companion] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     selected_class_feature_ids: list[int] = field(default_factory=list)
     class_template: ClassTemplate | None = None
@@ -90,7 +103,12 @@ class Character:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "Character":
-        return cls(**payload)
+        normalized = payload.copy()
+        normalized["companions"] = [
+            item if isinstance(item, Companion) else Companion(**item)
+            for item in normalized.get("companions", [])
+        ]
+        return cls(**normalized)
 
     def set_ability(self, ability: str, value: int) -> None:
         setattr(self, normalize_ability_name(ability), value)
@@ -109,6 +127,7 @@ class Character:
             buffer.write(f"Class Source: {self.class_template.source}\n")
         buffer.write(f"HP: {self.hp}/{self.max_hp}\n")
         buffer.write(f"Omens: {self.omens}\n")
+        buffer.write(f"Powers: {self.powers}\n")
         buffer.write(f"Silver: {self.silver}\n")
         buffer.write("\nAbilities\n")
         buffer.write(f"  Agility:   {self.agility:+d}\n")
@@ -146,6 +165,18 @@ class Character:
                 buffer.write(f"- {item}\n")
         else:
             buffer.write("- None recorded.\n")
+        buffer.write("\nCompanions\n")
+        if self.companions:
+            for companion in self.companions:
+                details = (
+                    f"- {companion.name} ({companion.kind}): "
+                    f"HP {companion.hp}/{companion.max_hp}, {companion.attack}"
+                )
+                if companion.notes:
+                    details += f"; {companion.notes}"
+                buffer.write(details + "\n")
+        else:
+            buffer.write("- None recorded.\n")
         buffer.write("\nNotes\n")
         if self.notes:
             for note in self.notes:
@@ -166,7 +197,7 @@ class Character:
         lines = [
             f"**{name}** ({class_name})",
             f"Status `{status}`",
-            f"HP `{self.hp}/{self.max_hp}` | Omens `{self.omens}` | Silver `{self.silver}`",
+            f"HP `{self.hp}/{self.max_hp}` | Omens `{self.omens}` | Powers `{self.powers}` | Silver `{self.silver}`",
             (
                 "Abilities "
                 f"`AGI {self.agility:+d}` "
@@ -174,11 +205,21 @@ class Character:
                 f"`STR {self.strength:+d}` "
                 f"`TGH {self.toughness:+d}`"
             ),
+            f"Daily Powers formula `d4 {self.presence:+d}` (minimum 0)",
             f"Background: {background}",
             f"Description: {description}",
             "Equipment: " + equipment,
             "Notes: " + notes,
         ]
+        for companion in self.companions:
+            companion_line = (
+                f"Companion: **{escape_discord_text(companion.name)}** "
+                f"({escape_discord_text(companion.kind)}) | "
+                f"HP `{companion.hp}/{companion.max_hp}` | {escape_discord_text(companion.attack)}"
+            )
+            if companion.notes:
+                companion_line += f" | {escape_discord_text(companion.notes)}"
+            lines.append(companion_line)
         if self.class_template:
             lines.append(f"Class Source: {escape_discord_text(self.class_template.source)}")
             if self.class_template.omen_die:

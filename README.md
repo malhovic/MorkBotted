@@ -12,6 +12,8 @@ The two game systems are integrated into the same bot but use separate rosters. 
 
 - Create characters manually with guided Discord fields.
 - Generate ready-to-play characters with `/mork scvmbirth`.
+- Supply an optional class and character name, or leave either blank for a random result.
+- Generate traits, physical details, bad habits, troubling tales, daily Powers, and tracked animal companions.
 - Choose from stored core, supplemental, and server-homebrew classes.
 - Track abilities, HP, Omens, silver, equipment, notes, and class features.
 - Maintain multiple characters with a different active character in each server.
@@ -41,7 +43,7 @@ Faction special-forces classes from the companion books are not included in star
 
 ## Requirements
 
-- Python 3.10 or newer
+- Python 3.14
 - A Discord application with a bot token
 - The `bot` and `applications.commands` OAuth scopes when inviting the bot
 
@@ -99,6 +101,7 @@ For a MÖRK BORG character:
 
 ```text
 /mork scvmbirth
+/mork scvmbirth class_name:Esoteric Hermit name:Vresi
 /mork sheet
 /mork roll target:strength dr:12
 ```
@@ -129,7 +132,7 @@ MÖRK BORG commands are grouped under `/mork`; Farewell to Arms REDUX commands a
 | Command | Description |
 | --- | --- |
 | `/mork create` | Manually create or import a character. |
-| `/mork scvmbirth` | Generate a complete random character, optionally from a selected class. |
+| `/mork scvmbirth` | Generate a complete random character with an optional class and optional custom name. |
 | `/mork roster` | List your saved roster. |
 | `/mork switch` | Select the active character for the current server. |
 | `/mork archive` | Mark a character active, archived, dead, or NPC. |
@@ -140,6 +143,8 @@ MÖRK BORG commands are grouped under `/mork`; Farewell to Arms REDUX commands a
 | `/mork class-info` | Inspect a stored class and its features. |
 | `/mork roll` | Roll dice notation such as `2d6+1`, or test the active character's ability. |
 | `/mork omens` | View, reroll, or set current Omens. |
+| `/mork powers` | View, reroll, or set daily Power uses (`Presence + d4`, minimum 0). |
+| `/mork feature-use` | Show or resolve a supported selected class feature. |
 | `/mork getting-better` | Apply automatic or manual post-session stat changes. |
 | `/mork set-stat` | Set an ability modifier. |
 | `/mork set-field` | Update a general character field. |
@@ -147,7 +152,7 @@ MÖRK BORG commands are grouped under `/mork`; Farewell to Arms REDUX commands a
 | `/mork add-item`, `/mork remove-item` | Manage equipment. |
 | `/mork notes`, `/mork add-note`, `/mork edit-note`, `/mork remove-note` | Manage character notes. |
 
-Ability fields use modifiers such as `-1`, `0`, or `+2`, not raw 3d6 totals. Equipment and notes supplied through `/mork create` accept comma-separated values. When a stored class is selected, Discord autocompletes that class's available features.
+Ability fields use modifiers such as `-1`, `0`, or `+2`, not raw 3d6 totals. Equipment and notes supplied through `/mork create` accept comma-separated values. When a stored class is selected, Discord autocompletes that class's available features. Bow and crossbow ammunition is abstracted and is not tracked.
 
 ### Farewell to Arms REDUX
 
@@ -245,7 +250,9 @@ MorkBotted/
 ├── morkbotted/
 │   ├── bot.py                     # Discord commands and interactions
 │   ├── character.py               # MÖRK BORG character models
+│   ├── features.py                # Selected class-feature activation rolls
 │   ├── generator.py               # MÖRK BORG random generation
+│   ├── powers.py                  # Daily MÖRK BORG Power resources
 │   ├── farewell.py                # Farewell rules data and generation
 │   ├── farewell_storage.py        # Separate Farewell roster persistence
 │   └── storage.py                 # Main SQLite persistence and migrations
