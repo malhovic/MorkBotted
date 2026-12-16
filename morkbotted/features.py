@@ -31,13 +31,15 @@ def use_character_feature(
 
     if feature.name.casefold() == "book of boiling blood":
         rng = roller or random
+        slayer_count = rng.randint(1, 2)
         obedience_roll = rng.randint(1, 6)
         if obedience_roll <= 4:
-            outcome = "The d2 Berserker-Slayers fight alongside you for this battle."
+            outcome = "The summoned Berserker-Slayer(s) fight alongside you for this battle."
         else:
-            outcome = "The d2 Berserker-Slayers turn on you and try to destroy the book."
+            outcome = "The summoned Berserker-Slayer(s) turn on you and try to destroy the book."
         return (
-            f"Book of Boiling Blood obedience roll: `d6({obedience_roll})`. {outcome} "
+            f"Book of Boiling Blood summons `d2({slayer_count})` Berserker-Slayer(s); "
+            f"obedience roll: `d6({obedience_roll})`. {outcome} "
             "Make this roll only after the enemy fails its DR12 test and the Berserker-Slayers appear."
         )
 
