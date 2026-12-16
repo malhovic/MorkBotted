@@ -4,6 +4,7 @@ import random
 
 from morkbotted.character import Character
 from morkbotted.security import escape_discord_text
+from morkbotted.resources import set_character_resource
 
 
 def roll_daily_powers(character: Character, roller: random.Random | None = None) -> int:
@@ -28,8 +29,6 @@ def apply_power_action(character: Character, action: str, amount: int | None = N
     if normalized in {"set", "record"}:
         if amount is None:
             raise ValueError("Give the number of Power uses to record.")
-        if amount < 0:
-            raise ValueError("Power uses cannot be below 0.")
-        character.powers = amount
+        set_character_resource(character, "powers", amount)
         return power_status_text(character)
     raise ValueError("Use `status`, `roll`, or `set`.")

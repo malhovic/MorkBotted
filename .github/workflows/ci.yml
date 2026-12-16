@@ -40,3 +40,22 @@ jobs:
 
       - name: Run tests
         run: python -m unittest discover -v
+
+      - name: Build Docker image
+        run: docker build --tag morkbotted:v2-ci .
+
+      - name: Verify Docker persistence across container restarts
+        run: |
+          docker_test_data="${RUNNER_TEMP}/morkbotted-v2-data"
+          mkdir -p "${docker_test_data}"
+          chmod 0777 "${docker_test_data}"
+          docker run --rm \
+            --volume "${docker_test_data}:/app/data" \
+            --entrypoint python \
+            morkbotted:v2-ci \
+            -c "from pathlib import Path; from morkbotted.character import Character; from morkbotted.storage import CharacterStore; store = CharacterStore(Path('/app/data/morkbotted.db')); store.upsert(Character(user_id=4242, discord_name='CI', name='Persistent Scvm', class_name='Classless'))"
+          docker run --rm \
+            --volume "${docker_test_data}:/app/data" \
+            --entrypoint python \
+            morkbotted:v2-ci \
+            -c "from pathlib import Path; from morkbotted.storage import CharacterStore; character = CharacterStore(Path('/app/data/morkbotted.db')).get(4242); assert character is not None and character.name == 'Persistent Scvm'"

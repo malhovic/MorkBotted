@@ -37,6 +37,7 @@ from morkbotted.farewell_storage import FarewellCharacterStore
 from morkbotted.features import use_character_feature
 from morkbotted.omens import omen_status_text, roll_daily_omens
 from morkbotted.powers import apply_power_action
+from morkbotted.resources import adjust_character_resource, set_character_resource
 from morkbotted.security import (
     MAX_EQUIPMENT_ITEMS,
     MAX_NOTES,
@@ -131,7 +132,12 @@ async def send_interaction_text(
 
     payload = BytesIO(content.encode("utf-8"))
     discord_file = discord.File(payload, filename=filename)
-    message = "The response was too long for a Discord message, so I attached it as a text file."
+    notice = "The complete response is attached as a text file. Preview:"
+    preview_budget = DISCORD_MESSAGE_LIMIT - len(notice) - 12
+    preview = content[:preview_budget].rsplit("\n", 1)[0]
+    if not preview:
+        preview = content[:preview_budget]
+    message = f"{notice}\n```text\n{preview}\n```"
     if interaction.response.is_done():
         await interaction.followup.send(message, file=discord_file, ephemeral=ephemeral)
     else:
@@ -204,15 +210,13 @@ def apply_omen_action(character: Character, action: str, amount: int | None = No
 
     if normalized in {"roll", "daily", "newday", "new-day"}:
         rolled = roll_daily_omens(character)
-        character.omens = rolled
+        set_character_resource(character, "omens", rolled)
         return f"**{escape_discord_text(character.name)}** rolls daily omens and gets `{rolled}`. {omen_status_text(character)}"
 
     if normalized in {"set", "record"}:
         if amount is None:
             raise ValueError("Give the number of omens to record, like `/mork omens set 2`.")
-        if amount < 0:
-            raise ValueError("Omens cannot be below 0.")
-        character.omens = amount
+        set_character_resource(character, "omens", amount)
         return f"**{escape_discord_text(character.name)}** now has `{character.omens}` omen(s) recorded. {omen_status_text(character)}"
 
     raise ValueError("Use `status`, `roll`, or `set`.")
@@ -1231,7 +1235,12 @@ def build_bot() -> commands.Bot:
         if character is None:
             await interaction.response.send_message("No active character found here. Use `/mork create` or `/mork switch`.", ephemeral=True)
             return
-        await interaction.response.send_message(build_character_sheet(character), ephemeral=True)
+        await send_interaction_text(
+            interaction,
+            build_character_sheet(character),
+            ephemeral=True,
+            filename=safe_export_filename(character.id, character.name),
+        )
 
     @mork_group.command(name="export", description="Export your saved character sheet as a text file.")
     async def slash_export(interaction: discord.Interaction) -> None:
@@ -1353,7 +1362,12 @@ def build_bot() -> commands.Bot:
             return
         if interaction.guild_id is not None and character.id is not None:
             store.set_active_character(interaction.guild_id, interaction.user.id, character.id)
-        await interaction.response.send_message(f"Character saved.\n{build_character_sheet(character)}", ephemeral=True)
+        await send_interaction_text(
+            interaction,
+            f"Character saved.\n{build_character_sheet(character)}",
+            ephemeral=True,
+            filename=safe_export_filename(character.id, character.name),
+        )
 
     @mork_group.command(name="set-stat", description="Set one of your ability modifiers.")
     @app_commands.describe(ability="Ability name", value="Modifier like -1, 0, or +2")
@@ -1469,7 +1483,7 @@ def build_bot() -> commands.Bot:
         try:
             character.discord_name = interaction.user.display_name
             if normalized in {"hp", "max_hp", "omens", "powers", "silver"}:
-                setattr(character, normalized, parse_int(value))
+                set_character_resource(character, normalized, parse_int(value))
             elif normalized == "class_name":
                 apply_class_selection(store, character, validate_text(value, "class_name"), interaction.guild_id)
             else:
@@ -1499,8 +1513,7 @@ def build_bot() -> commands.Bot:
                 new_value = character.get_ability(normalized) + amount
                 character.set_ability(normalized, new_value)
             elif normalized in {"hp", "max_hp", "omens", "powers", "silver"}:
-                new_value = getattr(character, normalized) + amount
-                setattr(character, normalized, new_value)
+                new_value = adjust_character_resource(character, normalized, amount)
             else:
                 allowed = ", ".join(list(ABILITY_NAMES) + ["hp", "max_hp", "omens", "powers", "silver"])
                 await interaction.response.send_message(
@@ -1508,8 +1521,11 @@ def build_bot() -> commands.Bot:
                     ephemeral=True,
                 )
                 return
-        except ValueError:
-            await interaction.response.send_message("The delta must be a whole number like `+1` or `-2`.", ephemeral=True)
+        except ValueError as error:
+            message = str(error)
+            if "invalid literal" in message:
+                message = "The delta must be a whole number like `+1` or `-2`."
+            await interaction.response.send_message(message, ephemeral=True)
             return
 
         character.discord_name = interaction.user.display_name
@@ -1692,12 +1708,14 @@ def build_bot() -> commands.Bot:
         summaries = run_getting_better(character, mode, manual_choices)
         character.discord_name = interaction.user.display_name
         store.upsert(character)
-        await interaction.response.send_message(
+        await send_interaction_text(
+            interaction,
             f"**{escape_discord_text(character.name)}** has gotten better.\n"
             + "\n".join(summaries)
             + "\n\n"
             + build_character_sheet(character),
             ephemeral=True,
+            filename=safe_export_filename(character.id, character.name),
         )
 
     @arms_group.command(name="enlist", description="Generate and save a complete Farewell to Arms grvnt.")

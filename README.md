@@ -47,6 +47,8 @@ Faction special-forces classes from the companion books are not included in star
 - A Discord application with a bot token
 - The `bot` and `applications.commands` OAuth scopes when inviting the bot
 
+Release operators should review [the systemd deployment and rollback runbook](docs/systemd-deployment.md). The v2 class-generation decisions and unresolved tabletop ambiguities are recorded in [the rules audit](docs/rules-audit-v2.md).
+
 ## Quick start
 
 Clone the repository, enter the project directory, and create a virtual environment:

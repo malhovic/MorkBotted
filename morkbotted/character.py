@@ -168,9 +168,14 @@ class Character:
         buffer.write("\nCompanions\n")
         if self.companions:
             for companion in self.companions:
+                hp_text = (
+                    f"HP {companion.hp}/{companion.max_hp}"
+                    if companion.max_hp > 0
+                    else "HP not defined by source"
+                )
                 details = (
                     f"- {companion.name} ({companion.kind}): "
-                    f"HP {companion.hp}/{companion.max_hp}, {companion.attack}"
+                    f"{hp_text}, {companion.attack}"
                 )
                 if companion.notes:
                     details += f"; {companion.notes}"
@@ -212,10 +217,15 @@ class Character:
             "Notes: " + notes,
         ]
         for companion in self.companions:
+            hp_text = (
+                f"HP `{companion.hp}/{companion.max_hp}`"
+                if companion.max_hp > 0
+                else "HP `not defined by source`"
+            )
             companion_line = (
                 f"Companion: **{escape_discord_text(companion.name)}** "
                 f"({escape_discord_text(companion.kind)}) | "
-                f"HP `{companion.hp}/{companion.max_hp}` | {escape_discord_text(companion.attack)}"
+                f"{hp_text} | {escape_discord_text(companion.attack)}"
             )
             if companion.notes:
                 companion_line += f" | {escape_discord_text(companion.notes)}"

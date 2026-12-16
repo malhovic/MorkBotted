@@ -124,7 +124,7 @@ CLASS_RULES = {
     "fanged-deserter": {"silver": (2, 6, 10), "omens": (1, 2), "hp_die": 10, "weapon_die": 10, "armor_die": 4, "raw_mods": {"strength": 2, "agility": -1, "presence": -1}, "feature_picks": {"special_item": 1}},
     "gutterborn-scum": {"silver": (1, 6, 10), "omens": (1, 2), "hp_die": 6, "weapon_die": 6, "armor_die": 2, "raw_mods": {"strength": -2}, "feature_picks": {"specialty": 1}},
     "esoteric-hermit": {"silver": (1, 6, 10), "omens": (1, 4), "hp_die": 4, "weapon_die": 4, "armor_die": 2, "raw_mods": {"presence": 2, "strength": -2}, "feature_picks": {"special_feature": 1}},
-    "wretched-royalty": {"silver": (4, 6, 10), "omens": (1, 2), "hp_die": 6, "weapon_die": 8, "armor_die": 4, "raw_mods": {}, "feature_picks": {"royal_relic": 2}},
+    "wretched-royalty": {"silver": (4, 6, 10), "omens": (1, 2), "hp_die": 6, "weapon_die": 8, "armor_die": 4, "armor_options": ("No armor", "Light armor", "Medium armor"), "raw_mods": {}, "feature_picks": {"royal_relic": 2}},
     "heretical-priest": {"silver": (3, 6, 10), "omens": (1, 4), "hp_die": 8, "weapon_die": 8, "armor_die": 4, "raw_mods": {"presence": 2, "strength": -2}, "feature_picks": {"holy_item": 1}},
     "occult-herbmaster": {"silver": (2, 6, 10), "omens": (1, 2), "hp_die": 6, "weapon_die": 6, "armor_die": 2, "raw_mods": {"toughness": 2, "strength": -2}, "feature_picks": {"decoction": 2}},
     "cursed-skinwalker": {"silver": (2, 6, 10), "omens": (1, 2), "hp_die": 8, "weapon_die": 6, "armor_die": 2, "raw_mods": {"presence": -2, "strength": 1, "toughness": 1}, "feature_picks": {"beast_form": 1}},
@@ -134,13 +134,20 @@ CLASS_RULES = {
     "dire-hunter": {"silver": (1, 6, 10), "omens": (1, 2), "hp_die": 6, "weapon_die": 10, "armor_die": 2, "raw_mods": {"agility": 1, "presence": 1, "strength": -2}, "feature_picks": {"mantle": 1, "arcane_effect": 2}},
 }
 
+DEAD_GOD_NAME_PARTS = (
+    ("Acrophoe", "Elioch", "Ekk", "Ghzat", "Gnost", "Häil", "Kvera", "Malais", "Varkka", "Öde"),
+    ("of Blood", "of Death", "of Decay", "of Flies", "of Impotence", "of Panic", "of Rot", "of Rust", "of Unease", "of the Flesh"),
+    ("Beacon", "Bearer", "Bride", "Child", "Herald", "King", "Lady", "Prince", "Queen", "Song"),
+)
+
 
 def supports_random_generation(class_template: ClassTemplate) -> bool:
     return class_template.slug in CLASS_RULES
 
 
-def _roll(num: int, sides: int) -> int:
-    return sum(random.randint(1, sides) for _ in range(num))
+def _roll(num: int, sides: int, roller: random.Random | None = None) -> int:
+    rng = roller or random
+    return sum(rng.randint(1, sides) for _ in range(num))
 
 
 def _to_modifier(total: int) -> int:
@@ -159,31 +166,55 @@ def _to_modifier(total: int) -> int:
     return 3
 
 
-def _roll_ability(raw_adjustment: int = 0, *, drop_lowest: bool = False) -> int:
-    dice = [random.randint(1, 6) for _ in range(4 if drop_lowest else 3)]
+def _roll_ability(
+    raw_adjustment: int = 0,
+    *,
+    drop_lowest: bool = False,
+    roller: random.Random | None = None,
+) -> int:
+    rng = roller or random
+    dice = [rng.randint(1, 6) for _ in range(4 if drop_lowest else 3)]
     if drop_lowest:
         dice.remove(min(dice))
     return _to_modifier(sum(dice) + raw_adjustment)
 
 
-def _pick_weapon(weapon_die: int) -> str:
+def _pick_weapon(weapon_die: int, roller: random.Random | None = None) -> str:
+    rng = roller or random
     table = WEAPONS[weapon_die]
-    return random.choice(table)
+    return rng.choice(table)
 
 
-def _pick_armor(armor_die: int) -> str:
-    table = ARMOR[armor_die]
-    return random.choice(table)
+def _pick_armor(rules: dict, roller: random.Random | None = None) -> str:
+    rng = roller or random
+    table = rules.get("armor_options", ARMOR[rules["armor_die"]])
+    return rng.choice(table)
 
 
-def _pick_features(class_template: ClassTemplate, picks: dict[str, int]) -> list[ClassFeature]:
+def _pick_features(
+    class_template: ClassTemplate,
+    picks: dict[str, int],
+    roller: random.Random | None = None,
+) -> list[ClassFeature]:
+    rng = roller or random
     chosen: list[ClassFeature] = []
     for category, count in picks.items():
         options = [feature for feature in class_template.features if feature.category == category]
         if not options:
             continue
-        chosen.extend(random.sample(options, min(count, len(options))))
+        chosen.extend(rng.sample(options, min(count, len(options))))
     return chosen
+
+
+def _companion(
+    name: str,
+    kind: str,
+    attack: str,
+    notes: str,
+    *,
+    hp: int = 0,
+) -> Companion:
+    return Companion(name=name, kind=kind, hp=hp, max_hp=hp, attack=attack, notes=notes)
 
 
 def generate_random_character(
@@ -192,19 +223,22 @@ def generate_random_character(
     user_id: int,
     discord_name: str,
     name: str = "",
+    roller: random.Random | None = None,
 ) -> Character:
     if not supports_random_generation(class_template):
         raise ValueError(
             f"{class_template.name} does not have structured scvmbirth rules. Use `/mork create` for this class."
         )
     rules = CLASS_RULES[class_template.slug]
+    rng = roller or random
     raw_mods = rules["raw_mods"]
     ability_names = ("agility", "presence", "strength", "toughness")
-    classless_boosts = set(random.sample(ability_names, 2)) if class_template.slug == "classless" else set()
+    classless_boosts = set(rng.sample(ability_names, 2)) if class_template.slug == "classless" else set()
     abilities = {
         ability_name: _roll_ability(
             raw_mods.get(ability_name, 0),
             drop_lowest=ability_name in classless_boosts,
+            roller=rng,
         )
         for ability_name in ability_names
     }
@@ -212,23 +246,28 @@ def generate_random_character(
     presence = abilities["presence"]
     strength = abilities["strength"]
     toughness = abilities["toughness"]
-    hp = max(1, toughness + random.randint(1, rules["hp_die"]))
-    omens = _roll(*rules["omens"])
-    powers = max(0, presence + random.randint(1, 4))
-    silver = _roll(rules["silver"][0], rules["silver"][1]) * rules["silver"][2]
+    hp = max(1, toughness + rng.randint(1, rules["hp_die"]))
+    omens = _roll(*rules["omens"], roller=rng)
+    powers = max(0, presence + rng.randint(1, 4))
+    silver = _roll(rules["silver"][0], rules["silver"][1], rng) * rules["silver"][2]
 
-    gear_two = random.choice(GEAR_TABLE_TWO)
+    gear_one_options = GEAR_TABLE_ONE
+    gear_two_options = GEAR_TABLE_TWO
+    if class_template.slug == "fanged-deserter":
+        gear_one_options = [item for item in GEAR_TABLE_ONE if "scroll" not in item.casefold()]
+        gear_two_options = [item for item in GEAR_TABLE_TWO if "scroll" not in item.casefold()]
+    gear_two = rng.choice(gear_two_options)
     equipment = [
-        _pick_weapon(rules["weapon_die"]),
-        _pick_armor(rules["armor_die"]),
-        random.choice(GEAR_CARRY),
+        _pick_weapon(rules["weapon_die"], rng),
+        _pick_armor(rules, rng),
+        rng.choice(GEAR_CARRY),
         "Waterskin",
-        f"{random.randint(1, 4)} day(s) of food",
-        random.choice(GEAR_TABLE_ONE),
+        f"{rng.randint(1, 4)} day(s) of food",
+        rng.choice(gear_one_options),
     ]
     companions: list[Companion] = []
     if gear_two == "Small but vicious dog":
-        dog_hp = random.randint(1, 6) + 2
+        dog_hp = rng.randint(1, 6) + 2
         companions.append(
             Companion(
                 name="Vicious Dog",
@@ -240,8 +279,8 @@ def generate_random_character(
             )
         )
     elif gear_two == "d4 monkeys that ignore but love you":
-        for index in range(1, random.randint(1, 4) + 1):
-            monkey_hp = random.randint(1, 4) + 2
+        for index in range(1, rng.randint(1, 4) + 1):
+            monkey_hp = rng.randint(1, 4) + 2
             companions.append(
                 Companion(
                     name=f"Monkey {index}",
@@ -256,25 +295,77 @@ def generate_random_character(
         equipment.append(gear_two)
 
     if class_template.slug == "esoteric-hermit":
-        equipment.append("Random scroll")
+        equipment.append(rng.choice(("Random sacred scroll", "Random unclean scroll")))
+    if class_template.slug == "occult-herbmaster":
+        equipment.append("Portable laboratory")
     if class_template.slug == "dire-hunter":
         equipment.append("Bow d6 (ammunition abstracted)")
         equipment.append("Arcane quiver")
     if class_template.slug == "forlorn-philosopher":
         equipment.append("Tablet of Ochre Obscurity")
-    if class_template.slug == "dead-gods-prophet":
-        equipment.append("Words of a dead god")
 
-    selected_features = _pick_features(class_template, rules["feature_picks"])
-    traits = random.sample(TERRIBLE_TRAITS, 2)
-    broken_body = random.choice(BROKEN_BODIES)
-    bad_habit = random.choice(BAD_HABITS)
-    troubling_tale = random.choice(TROUBLING_TALES)
+    selected_features = _pick_features(class_template, rules["feature_picks"], rng)
+    selected_names = {feature.name for feature in selected_features}
+    notes = ["Generated by MorkBotted scvmbirth."]
+
+    if "Filthy Fingersmith" in selected_names:
+        equipment.append("Lockpicks")
+    if "Bard of the Undying" in selected_names:
+        equipment.append("Harp")
+    if "Ancient Gore-Hound" in selected_names:
+        companions.append(_companion(
+            "Ancient Gore-Hound", "Dog", "Bite d6 (attack DR10)",
+            "10 HP; defence DR12; frenzied around goblins and berserkers.", hp=10,
+        ))
+    if "Hawk as Weapon" in selected_names:
+        companions.append(_companion(
+            "Loyal Hawk", "Hawk", "Claws/bite d4 (attack DR10)",
+            "Defence DR10; scouts, keeps watch, and is loyal only to this character.", hp=8,
+        ))
+    if "Hegelian Owl" in selected_names:
+        companions.append(_companion(
+            "Hegelian Owl", "Owl", "Claws/bite d4 (attack DR8)",
+            "Too quick to hit; HP are not defined in the source. Requires Presence DR12 to aid.",
+        ))
+    if "Poltroon the Court Jester" in selected_names:
+        companions.append(_companion(
+            "Poltroon", "Court Jester", "No attack defined by source",
+            "HP are not defined in the source. Capering grants the party +2 attack/defence for the first two combat rounds.",
+        ))
+    if "Barbarister the Incredible Horse" in selected_names:
+        companions.append(_companion(
+            "Barbarister", "Talking Horse", "No attack defined by source",
+            "HP are not defined in the source. May grant +2 to logical or intellectual Presence tests when persuaded.",
+        ))
+    if "Hamfund the Squire" in selected_names:
+        companions.append(_companion(
+            "Hamfund", "Squire", "Eurekia 2d6",
+            "HP are not defined in the source. A 1 on Eurekia's d6 swing roll kills Hamfund and the sword vanishes.",
+        ))
+    if "Membranous Wings" in selected_names:
+        equipment[1] = "No armor (Membranous Wings)"
+    if "The Stars Were Right" in selected_names:
+        omens = rng.randint(1, 4) + 2
+
+    if class_template.slug == "occult-herbmaster":
+        notes.append(f"Daily decoction capacity: {rng.randint(1, 4)} total dose(s); unused doses spoil after 24 hours.")
+    if class_template.slug == "dire-hunter":
+        notes.append(f"Arcane quiver capacity today: {rng.randint(1, 4)} arrow/bolt charge(s); unused charges fade after 24 hours.")
+    if class_template.slug == "dead-gods-prophet":
+        god_name = " ".join(rng.choice(parts) for parts in DEAD_GOD_NAME_PARTS)
+        notes.append(f"Dead god: {god_name}.")
+    if class_template.slug == "pale-one":
+        notes.append("Random Power changes each dawn or dusk; choose the timing and roll the Power at the table.")
+
+    traits = rng.sample(TERRIBLE_TRAITS, 2)
+    broken_body = rng.choice(BROKEN_BODIES)
+    bad_habit = rng.choice(BAD_HABITS)
+    troubling_tale = rng.choice(TROUBLING_TALES)
 
     return Character(
         user_id=user_id,
         discord_name=discord_name,
-        name=name.strip() or random.choice(NAME_TABLE),
+        name=name.strip() or rng.choice(NAME_TABLE),
         class_id=class_template.id,
         class_name=class_template.name,
         background=troubling_tale,
@@ -293,7 +384,7 @@ def generate_random_character(
         silver=silver,
         equipment=equipment,
         companions=companions,
-        notes=["Generated by MorkBotted scvmbirth."],
+        notes=notes,
         selected_class_feature_ids=[feature.id for feature in selected_features if feature.id is not None],
         class_template=class_template,
     )

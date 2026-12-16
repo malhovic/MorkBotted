@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 from morkbotted.character import Character, ClassFeature, ClassTemplate, selector_matches_feature
 from morkbotted.security import MAX_EQUIPMENT_ITEMS, MAX_NOTES, escape_discord_text, validate_text, validate_text_list
+from morkbotted.resources import RESOURCE_FIELDS, validate_resource_values
 from morkbotted.storage import CharacterStore
 
 
@@ -164,6 +165,17 @@ def create_character_from_values(
             parsed_numbers[field_name] = parse_int_field(field_name, raw_value)
         except CharacterCreationError as error:
             field_errors.append(error)
+
+    if not field_errors:
+        try:
+            validate_resource_values({field_name: parsed_numbers[field_name] for field_name in RESOURCE_FIELDS})
+        except ValueError as error:
+            message = str(error)
+            field_name = "max_hp" if "maximum HP" in message else next(
+                (name for name in RESOURCE_FIELDS if name.replace("_", " ") in message.casefold()),
+                "hp",
+            )
+            field_errors.append(CharacterCreationError(field_name, str(parsed_numbers[field_name]), message))
 
     if field_errors:
         if len(field_errors) == 1:
